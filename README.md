@@ -2,14 +2,51 @@
 
 Native Linux drivers for Thermaltake LCD displays — no Windows, no VM, no TT RGB Plus required.
 
-Displays live CPU/GPU/NVMe temperatures, CPU load, and RAM usage on:
+> **This is a fork** of [pcmx1/thermaltake-lcd-linux](https://github.com/pcmx1/thermaltake-lcd-linux). Only the RC Pro script (`tt-lcd-rc-pro.py`) is changed; the AIO and Tower 500 scripts are as upstream. See [Differences from upstream](#differences-from-upstream-rc-pro).
+
+Displays live CPU/GPU temperatures, loads and RAM usage on:
 
 | Device | Display | Script |
 |---|---|---|
 | Thermaltake RC Pro (Tower 500 / 900) | 3.9" rectangular, 480×128 | `tt-lcd-rc-pro.py` |
 | Thermaltake AIO cooler LCD | Round, 480×480 | `tt-lcd-aio.py` |
 
-![RC Pro 3.9" display](https://github.com/pcmx1/thermaltake-lcd-linux/raw/main/doc/rc-pro-preview.png) ![AIO round display](https://github.com/pcmx1/thermaltake-lcd-linux/raw/main/doc/aio-preview.png)
+![RC Pro 3.9" display](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-preview.png) ![AIO round display](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/aio-preview.png)
+
+---
+
+## Differences from upstream (RC Pro)
+
+| Upstream | This fork |
+|---|---|
+| ![upstream](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-upstream.png) | ![fork](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-preview.png) |
+
+The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU with llama.cpp's router mode:
+
+| Area | Upstream | This fork |
+|---|---|---|
+| GPU temperature | AMD `amdgpu` sensor via psutil | NVIDIA, read with `nvidia-smi` |
+| GPU load | not shown | load %, VRAM used and a load bar |
+| NVMe temperature, clock, date | shown | removed |
+| Loaded LLM | not shown | name of the model loaded on the llama.cpp router, sized to fit the panel (13-18 px), cut with `…` if too long |
+| LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |
+| AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
+| Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
+
+Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked on `qwen3.5-4b` (4.2 GiB, fully on GPU: not flagged) and `qwen3.6-35b-a3b` (20.8 GiB, 19 GiB in RAM: flagged). The screenshot above shows the fully-on-GPU case while the model answers.
+
+Fork-only settings, at the top of `tt-lcd-rc-pro.py`:
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLM_URL` | `http://127.0.0.1:8080/models` | llama.cpp router model list; per-model activity is read from `/slots?model=<name>` on the same host |
+| `LLM_TIMEOUT` | `0.3` | Seconds before a router query is abandoned, so a slow router never stalls the display |
+| `LLM_CACHE` | `5` | Seconds between model-list and offload queries |
+| `LLM_WIDTH` | `230` | Pixels available for the model name |
+| `LLM_GPU_OVERHEAD` | `3.5` | GiB of the model's GPU memory that is KV cache and buffers, not weights |
+| `LLM_SPILL_MIN` | `0.5` | GiB of weights outside VRAM before the model counts as offloaded |
+
+Requires the NVIDIA driver (`nvidia-smi`) and a llama.cpp router (`llama-server --models-preset ...`). Without a router the name shows `router offline` and the icons are hidden.
 
 ---
 
@@ -65,10 +102,11 @@ The scripts read temperatures via `psutil.sensors_temperatures()`. Out of the bo
 | Sensor | psutil key | label |
 |---|---|---|
 | AMD CPU (k10temp) | `k10temp` | `Tctl` |
-| AMD GPU (amdgpu) | `amdgpu` | `edge` |
+| AMD GPU (amdgpu), upstream scripts | `amdgpu` | `edge` |
+| NVIDIA GPU, RC Pro in this fork | `nvidia-smi` | n/a |
 | NVMe SSD | `nvme` | `Composite` |
 
-For Intel CPUs or NVIDIA GPUs, edit the `get_temps()` function in the script — the psutil key and label will differ. Run `python3 -c "import psutil; print(psutil.sensors_temperatures())"` to see what's available on your system.
+For Intel CPUs, edit the `get_temps()` function in the AIO and Tower 500 scripts, or `cpu_temp()` in the RC Pro script — the psutil key and label will differ. Run `python3 -c "import psutil; print(psutil.sensors_temperatures())"` to see what's available on your system.
 
 ---
 
