@@ -33,6 +33,10 @@ sed "s|%h/thermaltake-lcd-linux|$REPO_DIR|g" \
     "$REPO_DIR/systemd/tt-lcd-aio.service" \
     > ~/.config/systemd/user/tt-lcd-aio.service
 
+sed "s|%h/thermaltake-lcd-linux|$REPO_DIR|g" \
+    "$REPO_DIR/systemd/tt-lcd-tower500.service" \
+    > ~/.config/systemd/user/tt-lcd-tower500.service
+
 systemctl --user daemon-reload
 
 # 4. Enable whichever devices are present
@@ -43,9 +47,9 @@ if python3 -c "
 import glob, os, sys
 for p in glob.glob('/sys/class/hidraw/hidraw*'):
     try:
-        if '264A:232A' in open(os.path.join(p,'device','uevent')).read().upper():
+        if '0000264A:0000232A' in open(os.path.join(p,'device','uevent')).read().upper():
             sys.exit(0)
-    except: pass
+    except OSError: pass
 sys.exit(1)
 " 2>/dev/null; then
     systemctl --user enable --now tt-lcd-rc.service
@@ -59,9 +63,9 @@ if python3 -c "
 import glob, os, sys
 for p in glob.glob('/sys/class/hidraw/hidraw*'):
     try:
-        if '264A:2328' in open(os.path.join(p,'device','uevent')).read().upper():
+        if '0000264A:00002328' in open(os.path.join(p,'device','uevent')).read().upper():
             sys.exit(0)
-    except: pass
+    except OSError: pass
 sys.exit(1)
 " 2>/dev/null; then
     systemctl --user enable --now tt-lcd-aio.service
@@ -71,14 +75,32 @@ else
     echo "      AIO not detected — skipping (enable manually if needed)."
 fi
 
+if python3 -c "
+import glob, os, sys
+for p in glob.glob('/sys/class/hidraw/hidraw*'):
+    try:
+        if '0000264A:0000233D' in open(os.path.join(p,'device','uevent')).read().upper():
+            sys.exit(0)
+    except OSError: pass
+sys.exit(1)
+" 2>/dev/null; then
+    systemctl --user enable --now tt-lcd-tower500.service
+    echo "      Tower 500 service enabled and started."
+    ENABLED=$((ENABLED+1))
+else
+    echo "      Tower 500 not detected — skipping (enable manually if needed)."
+fi
+
 echo
 if [ $ENABLED -eq 0 ]; then
     echo "No Thermaltake LCD devices detected."
     echo "Connect your device, check udev rules, and start the service manually:"
     echo "  systemctl --user start tt-lcd-rc.service"
     echo "  systemctl --user start tt-lcd-aio.service"
+    echo "  systemctl --user start tt-lcd-tower500.service"
 else
     echo "Done! $ENABLED service(s) running."
     echo "Logs: journalctl --user -u tt-lcd-rc.service -f"
     echo "      journalctl --user -u tt-lcd-aio.service -f"
+    echo "      journalctl --user -u tt-lcd-tower500.service -f"
 fi

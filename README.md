@@ -149,7 +149,7 @@ sudo usermod -aG plugdev $USER   # log out and back in after this
 # systemd user services
 cp systemd/tt-lcd-rc.service  ~/.config/systemd/user/
 cp systemd/tt-lcd-aio.service ~/.config/systemd/user/
-cp systemd/tt-lcd-tower500.service ~/.config/systemd/user/   # Tower 500 only; install.sh does not set this one up
+cp systemd/tt-lcd-tower500.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 
 # Enable whichever device(s) you have
