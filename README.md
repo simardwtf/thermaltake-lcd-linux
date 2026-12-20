@@ -32,6 +32,8 @@ The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU w
 | LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |
 | AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
 | Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
+| CPU temperature while offloaded | green / orange / red by heat | yellow while the model is offloaded; red still wins when the CPU is hot (85 °C and above) |
+| AI share of CPU load | not shown | while the model is offloaded, its server process's share of the CPU load is yellow inside the CPU load bar, the rest blue. A model fully on the GPU shows no yellow: its worker threads spin while waiting for the GPU, which is not real CPU work |
 
 Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked on `qwen3.5-4b` (4.2 GiB, fully on GPU: not flagged) and `qwen3.6-35b-a3b` (20.8 GiB, 19 GiB in RAM: flagged). The screenshot above shows the fully-on-GPU case while the model answers; the one below is the offloaded `qwen3.6-35b-a3b` while it answers (yellow `AI` footprint after the purple used-RAM part of the RAM bar, because the mapped weights sit in page cache, yellow name and robot, yellow AI part of the load bar).
 

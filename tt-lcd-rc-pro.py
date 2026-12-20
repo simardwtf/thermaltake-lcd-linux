@@ -260,6 +260,16 @@ def llm_gpu_share():
     return 0.0
 
 
+def llm_cpu_share():
+    """Model server's share of total CPU (%, capped later), via psutil deltas between frames."""
+    if _llm_proc is None:
+        return 0.0
+    try:
+        return _llm_proc.cpu_percent(None) / psutil.cpu_count()
+    except psutil.Error:
+        return 0.0
+
+
 def llm_busy():
     """True if the loaded model is processing, False if idle, None if unknown."""
     if not _llm_loaded:
@@ -372,7 +382,12 @@ def make_frame():
               font=fl, fill=cpu_col)
 
     draw.text((8, 58), f'LOAD  {cpu_pct:.0f}%', font=fm, fill='#aaaaaa')
-    bar(draw, 8, 78, 222, 10, cpu_pct, '#3377ff')
+    ai_cpu = min(llm_cpu_share(), cpu_pct) if offloaded else 0.0   # only when the model runs from RAM
+    bar(draw, 8, 78, 222, 10, cpu_pct - ai_cpu, '#3377ff')
+    if ai_cpu:
+        x0 = 8 + int(222 * (cpu_pct - ai_cpu) / 100)
+        draw.rectangle([x0, 78, x0 + int(222 * ai_cpu / 100), 88], fill=YELLOW)
+        draw.rectangle([8, 78, 230, 88], outline='#333333')
 
     ram_gb  = ram.used  / 1024**3
     ram_tot = ram.total / 1024**3
