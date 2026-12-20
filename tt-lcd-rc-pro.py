@@ -2,6 +2,15 @@
 """
 Thermaltake RC Pro 3.9" LCD — native Linux controller
 ======================================================
+Fork of pcmx1/thermaltake-lcd-linux (https://github.com/simardwtf/thermaltake-lcd-linux).
+Protocol code is upstream's; the panels are rebuilt for an NVIDIA GPU + llama.cpp host:
+  left : CPU temp (yellow while the loaded model is offloaded, red when hot), NVM0/NVM1
+         drive temps, CPU load (yellow = the model's share), RAM (purple = others,
+         yellow = the model; the total includes the model's mapped pages)
+  right: GPU temp + robot (working/idle), GPU load (yellow = model), VRAM, model name
+Needs: nvidia-smi.  Optional: a llama.cpp router at LLM_URL (model name, activity, offload).
+Settings are the constants below "Configuration"; see the README for what each does.
+
 Display:  480 × 128 px (rectangular strip)
 Device:   USB HID 264a:232a  →  /dev/hidraw*  (auto-detected)
 Protocol: JPEG split into 1016-byte HID Output Report chunks

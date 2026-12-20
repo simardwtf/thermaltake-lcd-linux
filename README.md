@@ -1,8 +1,8 @@
-# thermaltake-lcd-linux
+# thermaltake-lcd-linux (simardwtf fork)
 
 Native Linux drivers for Thermaltake LCD displays — no Windows, no VM, no TT RGB Plus required.
 
-> **This is a fork** of [pcmx1/thermaltake-lcd-linux](https://github.com/pcmx1/thermaltake-lcd-linux). Only the RC Pro script (`tt-lcd-rc-pro.py`) is changed; the AIO and Tower 500 scripts are as upstream. See [Differences from upstream](#differences-from-upstream-rc-pro).
+> **This is a fork** of [pcmx1/thermaltake-lcd-linux](https://github.com/pcmx1/thermaltake-lcd-linux) (the original project, by Sean Williams). Only the RC Pro script (`tt-lcd-rc-pro.py`) is changed; the AIO and Tower 500 scripts are as upstream. The one other change is `systemd/tt-lcd-tower500.service`, whose hard-coded `/home/sean/…` path is now `%h/…`. Install from this fork (see [Installation](#installation)). See [Differences from upstream](#differences-from-upstream-rc-pro).
 
 Displays live CPU/GPU temperatures, loads and RAM usage on:
 
@@ -10,6 +10,7 @@ Displays live CPU/GPU temperatures, loads and RAM usage on:
 |---|---|---|
 | Thermaltake RC Pro (Tower 500 / 900) | 3.9" rectangular, 480×128 | `tt-lcd-rc-pro.py` |
 | Thermaltake AIO cooler LCD | Round, 480×480 | `tt-lcd-aio.py` |
+| Thermaltake Tower 500 bar LCD | 480×128 | `tt-lcd-tower500.py` |
 
 ![RC Pro 3.9" display](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-preview.png) ![AIO round display](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/aio-preview.png)
 
@@ -33,6 +34,7 @@ The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU w
 | LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |
 | AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
 | Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
+| RAM total | used RAM | used RAM, with the offloaded model's memory-mapped weights added (they live in page cache, which "used" leaves out), so `RAM x/63 GB` equals the purple (everything else) plus yellow (`AI`, the model) parts of the bar; purple keeps a minimum width (`PURPLE_MIN_PX`) when the model dominates |
 | CPU temperature while offloaded | green / orange / red by heat | yellow while the model is offloaded; red still wins when the CPU is hot (85 °C and above) |
 | AI share of CPU load | not shown | while the model is offloaded, its server process's share of the CPU load is yellow inside the CPU load bar, the rest blue. A model fully on the GPU shows no yellow: its worker threads spin while waiting for the GPU, which is not real CPU work |
 
@@ -50,8 +52,9 @@ Fork-only settings, at the top of `tt-lcd-rc-pro.py`:
 | `LLM_WIDTH` | `230` | Pixels available for the model name |
 | `LLM_GPU_OVERHEAD` | `3.5` | GiB of the model's GPU memory that is KV cache and buffers, not weights |
 | `LLM_SPILL_MIN` | `0.5` | GiB of weights outside VRAM before the model counts as offloaded |
+| `PURPLE_MIN_PX` | `8` | Minimum width in px of the purple part of the RAM bar while a model is offloaded |
 
-Requires the NVIDIA driver (`nvidia-smi`) and a llama.cpp router (`llama-server --models-preset ...`). Without a router the name shows `router offline` and the icons are hidden.
+The RC Pro script requires the NVIDIA driver (`nvidia-smi`). The llama.cpp router (`llama-server --models-preset ...`) is optional: without it the name shows `router offline` and the robot and yellow parts are hidden; the rest of the display works.
 
 ---
 
@@ -64,7 +67,7 @@ These devices are standard USB HID devices. The Windows software sends JPEG fram
 - **Last-chunk flag**: byte 3 of the header must be `0x01` on the final chunk (with the actual trailing byte count in bytes 4–5); the display renders only after receiving this flag
 - **Timing** (RC Pro only): chunks must be written on the same open fd immediately after the `0x1d` SET_REPORT — any gap causes the interrupt OUT endpoint to NAK and time out
 
-Both scripts are pure Python, require no kernel modules or special privileges beyond `plugdev` group membership, and auto-detect the hidraw device by USB VID:PID.
+All scripts are pure Python, require no kernel modules or special privileges beyond `plugdev` group membership, and auto-detect the hidraw device by USB VID:PID.
 
 ### RC Pro init sequence
 ```
@@ -95,21 +98,23 @@ Bytes 8+:  1016 bytes  JPEG data (zero-padded on last chunk)
 
 ## Requirements
 
-- Linux (tested on Ubuntu 24.04, kernel 6.x)
+- Linux (upstream tested on Ubuntu 24.04, kernel 6.x; this fork's RC Pro script runs on Pop!_OS 26.04 (kernel 7.x) with an NVIDIA GPU)
 - Python 3.8+
-- `Pillow` and `psutil` Python packages
+- `Pillow` and `psutil` Python packages (`requirements.txt`)
+- RC Pro script, this fork: `nvidia-smi` (NVIDIA driver); optional llama.cpp router for the AI features
 - User in the `plugdev` group
 
 ### Sensor support
 
-The scripts read temperatures via `psutil.sensors_temperatures()`. Out of the box:
+The AIO and Tower 500 scripts read temperatures via `psutil.sensors_temperatures()`; the RC Pro script reads the CPU the same way and the GPU and NVMe drives directly. Out of the box:
 
 | Sensor | psutil key | label |
 |---|---|---|
 | AMD CPU (k10temp) | `k10temp` | `Tctl` |
 | AMD GPU (amdgpu), upstream scripts | `amdgpu` | `edge` |
 | NVIDIA GPU, RC Pro in this fork | `nvidia-smi` | n/a |
-| NVMe SSD | `nvme` | `Composite` |
+| NVMe SSD, upstream scripts | `nvme` | `Composite` |
+| NVMe SSDs, RC Pro in this fork | `/sys/class/hwmon` (`nvme`) | `temp1_input` of each drive |
 
 For Intel CPUs, edit the `get_temps()` function in the AIO and Tower 500 scripts, or `cpu_temp()` in the RC Pro script — the psutil key and label will differ. Run `python3 -c "import psutil; print(psutil.sensors_temperatures())"` to see what's available on your system.
 
@@ -118,7 +123,7 @@ For Intel CPUs, edit the `get_temps()` function in the AIO and Tower 500 scripts
 ## Installation
 
 ```bash
-git clone https://github.com/pcmx1/thermaltake-lcd-linux.git
+git clone https://github.com/simardwtf/thermaltake-lcd-linux.git
 cd thermaltake-lcd-linux
 bash install.sh
 ```
@@ -144,11 +149,13 @@ sudo usermod -aG plugdev $USER   # log out and back in after this
 # systemd user services
 cp systemd/tt-lcd-rc.service  ~/.config/systemd/user/
 cp systemd/tt-lcd-aio.service ~/.config/systemd/user/
+cp systemd/tt-lcd-tower500.service ~/.config/systemd/user/   # Tower 500 only; install.sh does not set this one up
 systemctl --user daemon-reload
 
 # Enable whichever device(s) you have
 systemctl --user enable --now tt-lcd-rc.service
 systemctl --user enable --now tt-lcd-aio.service
+systemctl --user enable --now tt-lcd-tower500.service
 ```
 
 ### Running without systemd
@@ -162,7 +169,7 @@ python3 tt-lcd-aio.py
 
 ## Configuration
 
-Edit the constants near the top of each script:
+Edit the constants near the top of each script. The RC Pro script has more settings, listed under [Differences from upstream](#differences-from-upstream-rc-pro).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -193,7 +200,7 @@ systemctl --user restart tt-lcd-aio.service
 
 **Device not found**
 ```
-ERROR: Thermaltake RC Pro (USB 264a:232a) not found.
+Waiting for Thermaltake RC Pro (USB 264a:232a)...
 ```
 Check that the udev rules are installed, your user is in `plugdev`, and you have logged out and back in since adding yourself to the group.
 
@@ -207,14 +214,14 @@ Your user is not in the `plugdev` group, or the udev rules haven't been reloaded
 Check that the last-chunk flag is being sent (it should be in this version). Try restarting the service — if the device was in an intermediate state from a previous run, the reset on the second error will recover it.
 
 **Wrong sensors / N/A displayed**
-Run `python3 -c "import psutil; import pprint; pprint.pprint(psutil.sensors_temperatures())"` and update the `get_temps()` function to match your hardware's key and label names.
+Run `python3 -c "import psutil; import pprint; pprint.pprint(psutil.sensors_temperatures())"` and update `get_temps()` (AIO and Tower 500 scripts) or `cpu_temp()` (RC Pro script) to match your hardware's key and label names. In the RC Pro script, a missing GPU or drive shows `N/A` or nothing: check `nvidia-smi` and `ls /sys/class/hwmon/*/name`.
 
 ---
 
 ## Contributing
 
-Pull requests welcome — especially for:
-- Intel CPU / NVIDIA GPU sensor support
+Pull requests are welcome on this fork. Changes to the protocol or to the AIO and Tower 500 scripts also belong [upstream](https://github.com/pcmx1/thermaltake-lcd-linux). Especially welcome:
+- Intel CPU sensor support (the RC Pro script already handles NVIDIA GPUs)
 - Other Thermaltake LCD models (different VID:PID or display resolution)
 - Improved layouts or configurable themes
 
