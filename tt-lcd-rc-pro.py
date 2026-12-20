@@ -37,6 +37,7 @@ INTERVAL = 2          # seconds between frame updates
 LLM_URL     = 'http://127.0.0.1:8080/models'   # llama.cpp router
 LLM_TIMEOUT = 0.3     # seconds; never stall the display on a slow router
 LLM_CACHE   = 5       # seconds between router queries
+LLM_CPU_BUSY = 50     # % CPU of the model process that counts as 'on the CPU' (idle ~1-5, busy 400+)
 LLM_WIDTH   = 230     # px available for the model name (right panel)
 
 FONT_L = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
@@ -252,15 +253,60 @@ def llm_busy():
         return None
 
 
-def activity_icon(draw, x, cy, busy):
-    """Working: green play triangle. Idle: grey pause bars. Unknown: nothing."""
+GREEN, GREY = '#44ff88', '#666666'
+
+
+def robot_icon(draw, x, cy, busy):
+    """LLM activity: robot head, green when working, grey when idle. Unknown: nothing."""
     if busy is None:
         return
-    if busy:
-        draw.polygon([(x, cy - 13), (x, cy + 13), (x + 22, cy)], fill='#44ff88')
-    else:
-        draw.rectangle([x, cy - 13, x + 7, cy + 13], fill='#666666')
-        draw.rectangle([x + 14, cy - 13, x + 21, cy + 13], fill='#666666')
+    c = GREEN if busy else GREY
+    draw.line([(x + 11, cy - 14), (x + 11, cy - 9)], fill=c, width=2)         # antenna
+    draw.ellipse([x + 9, cy - 17, x + 13, cy - 13], fill=c)
+    draw.rounded_rectangle([x, cy - 9, x + 22, cy + 11], radius=4, outline=c, width=2)
+    draw.rectangle([x + 5, cy - 3, x + 8, cy + 1], fill=c)                    # eyes
+    draw.rectangle([x + 14, cy - 3, x + 17, cy + 1], fill=c)
+    draw.line([(x + 6, cy + 6), (x + 16, cy + 6)], fill=c, width=2)           # mouth
+    draw.line([(x - 3, cy), (x - 3, cy + 5)], fill=c, width=2)                # ears
+    draw.line([(x + 25, cy), (x + 25, cy + 5)], fill=c, width=2)
+
+
+def chip_icon(draw, x, cy, busy):
+    """Model on CPU: chip with pins, green while the CPU runs it, grey otherwise."""
+    if busy is None:
+        return
+    c = GREEN if busy else GREY
+    draw.rectangle([x + 4, cy - 10, x + 20, cy + 10], outline=c, width=2)
+    draw.rectangle([x + 9, cy - 5, x + 15, cy + 5], fill=c)
+    for d in (-6, 0, 6):
+        draw.line([(x, cy + d), (x + 3, cy + d)], fill=c, width=2)
+        draw.line([(x + 21, cy + d), (x + 24, cy + d)], fill=c, width=2)
+        draw.line([(x + 12 + d, cy - 14), (x + 12 + d, cy - 11)], fill=c, width=2)
+        draw.line([(x + 12 + d, cy + 11), (x + 12 + d, cy + 14)], fill=c, width=2)
+
+
+_llm_proc = None
+
+
+def llm_on_cpu():
+    """True if the loaded model's server process is burning CPU (weights/experts
+    offloaded to RAM, or prompt work on the CPU); False if idle; None if no model."""
+    global _llm_proc
+    if not _llm_loaded:
+        _llm_proc = None
+        return None
+    if _llm_proc is None or not _llm_proc.is_running():
+        _llm_proc = next((q for q in psutil.process_iter(['cmdline'])
+                          if q.info['cmdline'] and 'llama-server' in q.info['cmdline'][0]
+                          and '--alias' in q.info['cmdline']), None)
+        if _llm_proc is None:
+            return None
+        _llm_proc.cpu_percent(None)       # warm-up; the first reading is always 0
+    try:
+        return _llm_proc.cpu_percent(None) > LLM_CPU_BUSY
+    except psutil.Error:
+        _llm_proc = None
+        return None
 
 
 def fit(draw, text, font, width):
@@ -320,7 +366,9 @@ def make_frame():
 
     llm  = llm_name()
     temp_txt = f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A'
-    activity_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 14, 38, llm_busy())
+    robot_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 18, 38, llm_busy())
+    cpu_txt = f'{cpu_t:.1f}°C' if cpu_t else 'N/A'
+    chip_icon(draw, 8 + int(draw.textlength(cpu_txt, font=fl)) + 14, 38, llm_on_cpu())
     font = fs
     for size in range(18, 12, -1):          # largest size that fits the panel
         f = ImageFont.truetype(FONT_R, size)
