@@ -23,15 +23,20 @@ import io
 import os
 import sys
 import glob
+import subprocess
+import json
+import urllib.request
 import fcntl
 import psutil
 from PIL import Image, ImageDraw, ImageFont
-from datetime import datetime
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 W, H     = 480, 128
 CHUNK    = 1016
 INTERVAL = 2          # seconds between frame updates
+LLM_URL     = 'http://127.0.0.1:8080/models'   # llama.cpp router
+LLM_TIMEOUT = 0.3     # seconds; never stall the display on a slow router
+LLM_CACHE   = 5       # seconds between router queries
 
 FONT_L = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 FONT_R = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
@@ -176,21 +181,50 @@ def send_chunks(fd, jpeg_bytes):
 
 # ── Sensor helpers ────────────────────────────────────────────────────────────
 
-def get_temps():
-    t    = psutil.sensors_temperatures()
-    cpu  = next((e.current for e in t.get('k10temp', []) if e.label == 'Tctl'), None)
-    gpu  = next((e.current for e in t.get('amdgpu',  []) if e.label == 'edge' and e.high == 100.0), None)
-    nvme = next((e.current for e in t.get('nvme',    []) if e.label == 'Composite'), None)
-    return cpu, gpu, nvme
+def gpu_stats():
+    """temp (°C), util (%), VRAM used/total (MiB) from nvidia-smi, or None."""
+    try:
+        r = subprocess.run(['nvidia-smi',
+                            '--query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total',
+                            '--format=csv,noheader,nounits'],
+                           capture_output=True, text=True, timeout=2)
+        if r.returncode != 0 or not r.stdout.strip():
+            return None
+        temp, util, used, total = (float(v) for v in r.stdout.splitlines()[0].split(','))
+        return {'temp': temp, 'util': util, 'mem_used': used, 'mem_total': total}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
-def c_to_f(c):
-    return c * 9 / 5 + 32
+_llm_cache = (-1e9, 'router offline')
 
-def temp_color(t, warn=158, crit=185):   # °F: 70°C=158, 85°C=185
+
+def llm_name():
+    """Loaded model(s) on the llama.cpp router, cached for LLM_CACHE seconds."""
+    global _llm_cache
+    stamp, value = _llm_cache
+    if time.monotonic() - stamp < LLM_CACHE:
+        return value
+    try:
+        with urllib.request.urlopen(LLM_URL, timeout=LLM_TIMEOUT) as r:
+            models = json.load(r)['data']
+        loaded = [m['id'] for m in models if m['status']['value'] == 'loaded']
+        value = ', '.join(loaded) or 'none loaded'
+    except (OSError, ValueError, KeyError, TypeError):
+        value = 'router offline'
+    _llm_cache = (time.monotonic(), value)
+    return value
+
+
+def cpu_temp():
+    t = psutil.sensors_temperatures()
+    return next((e.current for e in t.get('k10temp', []) if e.label == 'Tctl'), None)
+
+
+def temp_color(t, warn=70, crit=85):   # °C
     if t is None: return '#888888'
-    if c_to_f(t) >= crit: return '#ff3333'
-    if c_to_f(t) >= warn: return '#ffaa00'
+    if t >= crit: return '#ff3333'
+    if t >= warn: return '#ffaa00'
     return '#44ff88'
 
 
@@ -202,10 +236,20 @@ def bar(draw, x, y, w, h, pct, color):
     draw.rectangle([x, y, x + w, y + h], outline='#333333')
 
 
+def fit(draw, text, font, width):
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text and draw.textlength(text + '…', font=font) > width:
+        text = text[:-1]
+    return text + '…'
+
+
 # ── Frame renderer ────────────────────────────────────────────────────────────
 
 def make_frame():
-    cpu_temp, gpu_temp, nvme_temp = get_temps()
+    """Render one frame; returns (image, console status line)."""
+    cpu_t   = cpu_temp()
+    gpu     = gpu_stats()
     cpu_pct = psutil.cpu_percent(interval=None)
     ram     = psutil.virtual_memory()
 
@@ -223,8 +267,8 @@ def make_frame():
 
     # ── Left panel: CPU ───────────────────────────────────────────────────────
     draw.text((8, 4),  'CPU TEMP', font=fs, fill='#555555')
-    draw.text((8, 20), f'{c_to_f(cpu_temp):.1f}°' if cpu_temp else 'N/A',
-              font=fl, fill=temp_color(cpu_temp))
+    draw.text((8, 20), f'{cpu_t:.1f}°C' if cpu_t else 'N/A',
+              font=fl, fill=temp_color(cpu_t))
 
     draw.text((8, 58), f'LOAD  {cpu_pct:.0f}%', font=fm, fill='#aaaaaa')
     bar(draw, 8, 78, 222, 10, cpu_pct, '#3377ff')
@@ -234,20 +278,27 @@ def make_frame():
     draw.text((8, 94),  f'RAM   {ram_gb:.1f}/{ram_tot:.0f} GB', font=fm, fill='#aaaaaa')
     bar(draw, 8, 112, 222, 10, ram.percent, '#8844cc')
 
-    # ── Right panel: GPU + NVMe + time ────────────────────────────────────────
+    # ── Right panel: GPU temp, load, VRAM, loaded LLM ─────────────────────────
+    gpu_temp = gpu['temp'] if gpu else None
+    gpu_util = gpu['util'] if gpu else 0
     draw.text((248, 4),  'GPU TEMP', font=fs, fill='#555555')
-    draw.text((248, 20), f'{c_to_f(gpu_temp):.1f}°' if gpu_temp else 'N/A',
-              font=fl, fill=temp_color(gpu_temp, warn=167, crit=194))
+    draw.text((248, 20), f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A',
+              font=fl, fill=temp_color(gpu_temp, warn=75, crit=90))
 
-    draw.text((248, 62), 'NVME', font=fs, fill='#555555')
-    draw.text((248, 78), f'{c_to_f(nvme_temp):.1f}°' if nvme_temp else 'N/A',
-              font=fm, fill=temp_color(nvme_temp, warn=131, crit=158))
+    draw.text((248, 58), f'LOAD  {gpu_util:.0f}%' if gpu else 'LOAD  N/A',
+              font=fm, fill='#aaaaaa')
+    draw.text((362, 58), f'VRAM {gpu["mem_used"] / 1024:.1f}G' if gpu else 'VRAM N/A',
+              font=fm, fill='#aaaaaa')
+    bar(draw, 248, 78, 222, 10, gpu_util, '#33aa66')
 
-    now = datetime.now()
-    draw.text((248, 100), now.strftime('%H:%M:%S'), font=fm, fill='#444444')
-    draw.text((352, 104), now.strftime('%m/%d'),    font=fs, fill='#333333')
+    llm = llm_name()
+    draw.text((248, 94),  'LLM', font=fs, fill='#555555')
+    draw.text((248, 108), fit(draw, llm, fs, 222), font=fs,
+              fill='#666666' if llm in ('none loaded', 'router offline') else '#aaaaaa')
 
-    return img
+    status = (f'  CPU {cpu_t or 0:.1f}°  GPU {gpu_temp or 0:.1f}° {gpu_util:.0f}%'
+              f'  load {cpu_pct:.0f}%   ')
+    return img, status
 
 
 def encode_jpeg(img):
@@ -282,7 +333,8 @@ def main():
                 first_frame = True
 
             # Encode JPEG before any protocol commands (timing-critical after CMD_1D)
-            jpeg = encode_jpeg(make_frame())
+            img, status = make_frame()
+            jpeg = encode_jpeg(img)
 
             if first_frame:
                 init_display(fd)
@@ -293,11 +345,7 @@ def main():
                 begin_next_frame(fd)
                 send_chunks(fd, jpeg)
 
-            t   = psutil.sensors_temperatures()
-            cpu = next((e.current for e in t.get('k10temp', []) if e.label == 'Tctl'), 0)
-            gpu = next((e.current for e in t.get('amdgpu',  []) if e.label == 'edge' and e.high == 100), 0)
-            print(f'\r  CPU {cpu:.1f}°  GPU {gpu:.1f}°  load {psutil.cpu_percent(interval=None):.0f}%   ',
-                  end='', flush=True)
+            print('\r' + status, end='', flush=True)
 
             consecutive_errors = 0
             time.sleep(INTERVAL)
