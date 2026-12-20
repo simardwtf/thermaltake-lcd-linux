@@ -40,6 +40,7 @@ LLM_TIMEOUT = 0.3     # seconds; never stall the display on a slow router
 LLM_CACHE   = 5       # seconds between router queries
 LLM_GPU_OVERHEAD = 3.5   # GiB of the model's GPU memory that is KV cache/buffers, not weights (4B model: ~3.3)
 LLM_SPILL_MIN    = 0.5   # GiB of weights outside VRAM before the model counts as offloaded
+PURPLE_MIN_PX = 8     # px: the purple part of the RAM bar stays visible when the model dominates
 LLM_WIDTH   = 230     # px available for the model name (right panel)
 
 FONT_L = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
@@ -381,12 +382,15 @@ def make_frame():
     # RSS = anonymous (already inside 'used') + file-backed weights (page cache, not in 'used')
     anon_gb = off[2] if offloaded else 0.0
     purple  = max(ram.percent - anon_gb / ram_tot * 100, 0)
-    ai_pct  = min(ai_gb / ram_tot * 100, 100 - purple)
-    bar(draw, 8, 112, 222, 10, purple, '#8844cc')
-    if ai_pct:                                  # offloaded model's footprint, right after the purple part
-        x0 = 8 + int(222 * purple / 100)
-        draw.rectangle([x0, 112, x0 + int(222 * ai_pct / 100), 122], fill=YELLOW)
+    if ai_gb:
+        purple_px = max(int(222 * purple / 100), PURPLE_MIN_PX)   # never let the model hide the rest
+        yellow_px = min(int(222 * ai_gb / ram_tot), 222 - purple_px)
+        draw.rectangle([8, 112, 8 + 222, 122], fill='#1a1a1a')
+        draw.rectangle([8, 112, 8 + purple_px, 122], fill='#8844cc')
+        draw.rectangle([8 + purple_px, 112, 8 + purple_px + yellow_px, 122], fill=YELLOW)
         draw.rectangle([8, 112, 230, 122], outline='#333333')
+    else:
+        bar(draw, 8, 112, 222, 10, purple, '#8844cc')
 
     # ── Right panel: GPU temp, load, VRAM, loaded LLM ─────────────────────────
     gpu_temp = gpu['temp'] if gpu else None
