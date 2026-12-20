@@ -406,17 +406,18 @@ def make_frame():
         draw.rectangle([x0, 78, x0 + int(222 * ai_cpu / 100), 88], fill=YELLOW)
         draw.rectangle([8, 78, 230, 88], outline='#333333')
 
-    ram_gb  = ram.used  / 1024**3
     ram_tot = ram.total / 1024**3
-    ai_gb = off[0] if offloaded else 0.0
+    ai_gb   = off[0] if offloaded else 0.0        # model process RSS
+    anon_gb = off[2] if offloaded else 0.0        # part of it already counted in 'used'
+    # 'used' excludes page cache, where a mapped GGUF lives: add the file-backed part so the total adds up
+    others_gb = ram.used / 1024**3 - anon_gb
+    ram_gb  = others_gb + ai_gb
     ram_txt = f'RAM   {ram_gb:.1f}/{ram_tot:.0f} GB'
     draw.text((8, 94), ram_txt, font=fm, fill='#aaaaaa')
     if offloaded:
         draw.text((8 + int(draw.textlength(ram_txt, font=fm)) + 6, 94), f'AI {ai_gb:.1f}',
                   font=fm, fill=YELLOW)
-    # RSS = anonymous (already inside 'used') + file-backed weights (page cache, not in 'used')
-    anon_gb = off[2] if offloaded else 0.0
-    purple  = max(ram.percent - anon_gb / ram_tot * 100, 0)
+    purple = max(others_gb / ram_tot * 100, 0)
     if ai_gb:
         purple_px = max(int(222 * purple / 100), PURPLE_MIN_PX)   # never let the model hide the rest
         yellow_px = min(int(222 * ai_gb / ram_tot), 222 - purple_px)
