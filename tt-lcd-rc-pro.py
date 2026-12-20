@@ -321,7 +321,10 @@ def llm_offload():
                          if int(pid) == _llm_proc.pid), None)
             if vram is not None:
                 spill = weights - (vram / 1024 - LLM_GPU_OVERHEAD)
-                result = (_llm_proc.memory_info().rss / 1024**3, spill > LLM_SPILL_MIN)
+                mi = _llm_proc.memory_info()
+                anon = next((int(l.split()[1]) for l in open(f'/proc/{_llm_proc.pid}/status')
+                             if l.startswith('RssAnon:')), 0) / 1024**2
+                result = (mi.rss / 1024**3, spill > LLM_SPILL_MIN, anon)
     except (psutil.Error, OSError, ValueError, IndexError, subprocess.SubprocessError):
         _llm_proc = None
     _offload_cache = (time.monotonic(), result)
@@ -375,10 +378,13 @@ def make_frame():
     if offloaded:
         draw.text((8 + int(draw.textlength(ram_txt, font=fm)) + 6, 94), f'AI {ai_gb:.1f}',
                   font=fm, fill=YELLOW)
-    ai_pct = min(ai_gb / ram_tot * 100, ram.percent)
-    bar(draw, 8, 112, 222, 10, ram.percent - ai_pct, '#8844cc')
-    if ai_pct:                                  # offloaded model's share, right after the purple part
-        x0 = 8 + int(222 * (ram.percent - ai_pct) / 100)
+    # RSS = anonymous (already inside 'used') + file-backed weights (page cache, not in 'used')
+    anon_gb = off[2] if offloaded else 0.0
+    purple  = max(ram.percent - anon_gb / ram_tot * 100, 0)
+    ai_pct  = min(ai_gb / ram_tot * 100, 100 - purple)
+    bar(draw, 8, 112, 222, 10, purple, '#8844cc')
+    if ai_pct:                                  # offloaded model's footprint, right after the purple part
+        x0 = 8 + int(222 * purple / 100)
         draw.rectangle([x0, 112, x0 + int(222 * ai_pct / 100), 122], fill=YELLOW)
         draw.rectangle([8, 112, 230, 122], outline='#333333')
 
