@@ -25,6 +25,7 @@ import sys
 import glob
 import subprocess
 import json
+import re
 import urllib.request
 import fcntl
 import psutil
@@ -37,7 +38,8 @@ INTERVAL = 2          # seconds between frame updates
 LLM_URL     = 'http://127.0.0.1:8080/models'   # llama.cpp router
 LLM_TIMEOUT = 0.3     # seconds; never stall the display on a slow router
 LLM_CACHE   = 5       # seconds between router queries
-LLM_CPU_BUSY = 50     # % CPU of the model process that counts as 'on the CPU' (idle ~1-5, busy 400+)
+LLM_GPU_OVERHEAD = 3.5   # GiB of the model's GPU memory that is KV cache/buffers, not weights (4B model: ~3.3)
+LLM_SPILL_MIN    = 0.5   # GiB of weights outside VRAM before the model counts as offloaded
 LLM_WIDTH   = 230     # px available for the model name (right panel)
 
 FONT_L = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
@@ -253,14 +255,14 @@ def llm_busy():
         return None
 
 
-GREEN, GREY = '#44ff88', '#666666'
+GREEN, GREY, YELLOW = '#44ff88', '#666666', '#ffcc00'
 
 
-def robot_icon(draw, x, cy, busy):
-    """LLM activity: robot head, green when working, grey when idle. Unknown: nothing."""
+def robot_icon(draw, x, cy, busy, offloaded=False):
+    """LLM activity: robot head; green (yellow if offloaded to RAM) when working, grey idle."""
     if busy is None:
         return
-    c = GREEN if busy else GREY
+    c = (YELLOW if offloaded else GREEN) if busy else GREY
     draw.line([(x + 11, cy - 14), (x + 11, cy - 9)], fill=c, width=2)         # antenna
     draw.ellipse([x + 9, cy - 17, x + 13, cy - 13], fill=c)
     draw.rounded_rectangle([x, cy - 9, x + 22, cy + 11], radius=4, outline=c, width=2)
@@ -271,42 +273,43 @@ def robot_icon(draw, x, cy, busy):
     draw.line([(x + 25, cy), (x + 25, cy + 5)], fill=c, width=2)
 
 
-def chip_icon(draw, x, cy, busy):
-    """Model on CPU: chip with pins, green while the CPU runs it, grey otherwise."""
-    if busy is None:
-        return
-    c = GREEN if busy else GREY
-    draw.rectangle([x + 4, cy - 10, x + 20, cy + 10], outline=c, width=2)
-    draw.rectangle([x + 9, cy - 5, x + 15, cy + 5], fill=c)
-    for d in (-6, 0, 6):
-        draw.line([(x, cy + d), (x + 3, cy + d)], fill=c, width=2)
-        draw.line([(x + 21, cy + d), (x + 24, cy + d)], fill=c, width=2)
-        draw.line([(x + 12 + d, cy - 14), (x + 12 + d, cy - 11)], fill=c, width=2)
-        draw.line([(x + 12 + d, cy + 11), (x + 12 + d, cy + 14)], fill=c, width=2)
-
-
 _llm_proc = None
+_offload_cache = (-1e9, None)
 
 
-def llm_on_cpu():
-    """True if the loaded model's server process is burning CPU (weights/experts
-    offloaded to RAM, or prompt work on the CPU); False if idle; None if no model."""
-    global _llm_proc
+def llm_offload():
+    """(RAM used by the model process in GiB, offloaded?) for the loaded model, or None.
+    Offloaded = weights bigger than the VRAM the process holds minus buffer overhead."""
+    global _llm_proc, _offload_cache
     if not _llm_loaded:
         _llm_proc = None
         return None
-    if _llm_proc is None or not _llm_proc.is_running():
-        _llm_proc = next((q for q in psutil.process_iter(['cmdline'])
-                          if q.info['cmdline'] and 'llama-server' in q.info['cmdline'][0]
-                          and '--alias' in q.info['cmdline']), None)
-        if _llm_proc is None:
-            return None
-        _llm_proc.cpu_percent(None)       # warm-up; the first reading is always 0
+    if time.monotonic() - _offload_cache[0] < LLM_CACHE:
+        return _offload_cache[1]
+    result = None
     try:
-        return _llm_proc.cpu_percent(None) > LLM_CPU_BUSY
-    except psutil.Error:
+        if _llm_proc is None or not _llm_proc.is_running():
+            _llm_proc = next((q for q in psutil.process_iter(['cmdline'])
+                              if q.info['cmdline'] and 'llama-server' in q.info['cmdline'][0]
+                              and '--alias' in q.info['cmdline']), None)
+        if _llm_proc is not None:
+            cmd = _llm_proc.cmdline()
+            path = cmd[cmd.index('--model') + 1]
+            m = re.search(r'-(\d+)-of-(\d+)\.gguf$', path)
+            files = sorted(glob.glob(path[:m.start()] + '-*-of-' + m.group(2) + '.gguf')) if m else [path]
+            weights = sum(os.path.getsize(f) for f in files) / 1024**3
+            r = subprocess.run(['nvidia-smi', '--query-compute-apps=pid,used_memory',
+                                '--format=csv,noheader,nounits'],
+                               capture_output=True, text=True, timeout=2)
+            vram = next((float(u) for pid, u in (l.split(',') for l in r.stdout.splitlines() if ',' in l)
+                         if int(pid) == _llm_proc.pid), None)
+            if vram is not None:
+                spill = weights - (vram / 1024 - LLM_GPU_OVERHEAD)
+                result = (_llm_proc.memory_info().rss / 1024**3, spill > LLM_SPILL_MIN)
+    except (psutil.Error, OSError, ValueError, IndexError, subprocess.SubprocessError):
         _llm_proc = None
-        return None
+    _offload_cache = (time.monotonic(), result)
+    return result
 
 
 def fit(draw, text, font, width):
@@ -348,8 +351,20 @@ def make_frame():
 
     ram_gb  = ram.used  / 1024**3
     ram_tot = ram.total / 1024**3
-    draw.text((8, 94),  f'RAM   {ram_gb:.1f}/{ram_tot:.0f} GB', font=fm, fill='#aaaaaa')
-    bar(draw, 8, 112, 222, 10, ram.percent, '#8844cc')
+    off = llm_offload()
+    offloaded = bool(off and off[1])
+    ai_gb = off[0] if offloaded else 0.0
+    ram_txt = f'RAM   {ram_gb:.1f}/{ram_tot:.0f} GB'
+    draw.text((8, 94), ram_txt, font=fm, fill='#aaaaaa')
+    if offloaded:
+        draw.text((8 + int(draw.textlength(ram_txt, font=fm)) + 6, 94), f'AI {ai_gb:.1f}',
+                  font=fm, fill=YELLOW)
+    ai_pct = min(ai_gb / ram_tot * 100, ram.percent)
+    bar(draw, 8, 112, 222, 10, ram.percent - ai_pct, '#8844cc')
+    if ai_pct:                                  # offloaded model's share, right after the purple part
+        x0 = 8 + int(222 * (ram.percent - ai_pct) / 100)
+        draw.rectangle([x0, 112, x0 + int(222 * ai_pct / 100), 122], fill=YELLOW)
+        draw.rectangle([8, 112, 230, 122], outline='#333333')
 
     # ── Right panel: GPU temp, load, VRAM, loaded LLM ─────────────────────────
     gpu_temp = gpu['temp'] if gpu else None
@@ -366,9 +381,7 @@ def make_frame():
 
     llm  = llm_name()
     temp_txt = f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A'
-    robot_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 18, 38, llm_busy())
-    cpu_txt = f'{cpu_t:.1f}°C' if cpu_t else 'N/A'
-    chip_icon(draw, 8 + int(draw.textlength(cpu_txt, font=fl)) + 14, 38, llm_on_cpu())
+    robot_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 18, 38, llm_busy(), offloaded)
     font = fs
     for size in range(18, 12, -1):          # largest size that fits the panel
         f = ImageFont.truetype(FONT_R, size)
@@ -376,7 +389,7 @@ def make_frame():
             font = f
             break
     draw.text((248, 109), fit(draw, llm, font, LLM_WIDTH), font=font, anchor='lm',
-              fill='#666666' if llm in ('none loaded', 'router offline') else '#cccccc')
+              fill='#666666' if llm in ('none loaded', 'router offline') else YELLOW if offloaded else '#cccccc')
 
     status = (f'  CPU {cpu_t or 0:.1f}°  GPU {gpu_temp or 0:.1f}° {gpu_util:.0f}%'
               f'  load {cpu_pct:.0f}%   ')
