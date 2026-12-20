@@ -229,6 +229,19 @@ def cpu_temp():
     return next((e.current for e in t.get('k10temp', []) if e.label == 'Tctl'), None)
 
 
+def nvme_temps():
+    """Composite temperature of every NVMe drive, ordered by device (nvme0, nvme1, ...)."""
+    out = []
+    for h in sorted(glob.glob('/sys/class/hwmon/hwmon*')):
+        try:
+            if open(h + '/name').read().strip() == 'nvme':
+                out.append((os.path.basename(os.path.realpath(h + '/device')),
+                            int(open(h + '/temp1_input').read()) / 1000))
+        except (OSError, ValueError):
+            pass
+    return sorted(out)
+
+
 def temp_color(t, warn=70, crit=85):   # °C
     if t is None: return '#888888'
     if t >= crit: return '#ff3333'
@@ -378,6 +391,9 @@ def make_frame():
     if offloaded and cpu_col != '#ff3333':      # yellow while the model runs from RAM; red (hot) still wins
         cpu_col = YELLOW
     draw.text((8, 4),  'CPU TEMP', font=fs, fill='#555555')
+    nx = 8 + int(draw.textlength(f'{cpu_t:.1f}°C' if cpu_t else 'N/A', font=fl)) + 14
+    for i, (_, nt) in enumerate(nvme_temps()[:2]):               # both NVMe drives, stacked beside the CPU temp
+        draw.text((nx, 21 + 19 * i), f'NVMe{i} {nt:.0f}°C', font=fs, fill=temp_color(nt, warn=55, crit=70))
     draw.text((8, 20), f'{cpu_t:.1f}°C' if cpu_t else 'N/A',
               font=fl, fill=cpu_col)
 
