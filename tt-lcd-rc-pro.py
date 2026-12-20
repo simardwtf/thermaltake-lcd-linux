@@ -243,6 +243,22 @@ def bar(draw, x, y, w, h, pct, color):
     draw.rectangle([x, y, x + w, y + h], outline='#333333')
 
 
+def llm_gpu_share():
+    """GPU SM % used by the loaded model's server process (nvidia-smi pmon), or 0."""
+    if not _llm_loaded or _llm_proc is None:
+        return 0.0
+    try:
+        r = subprocess.run(['nvidia-smi', 'pmon', '-c', '1', '-s', 'u'],
+                           capture_output=True, text=True, timeout=3)
+        for line in r.stdout.splitlines():
+            f = line.split()
+            if len(f) > 3 and f[1] == str(_llm_proc.pid):
+                return float(f[3]) if f[3] != '-' else 0.0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 0.0
+
+
 def llm_busy():
     """True if the loaded model is processing, False if idle, None if unknown."""
     if not _llm_loaded:
@@ -377,7 +393,12 @@ def make_frame():
               font=fm, fill='#aaaaaa')
     draw.text((362, 58), f'VRAM {gpu["mem_used"] / 1024:.1f}G' if gpu else 'VRAM N/A',
               font=fm, fill='#aaaaaa')
-    bar(draw, 248, 78, 222, 10, gpu_util, '#33aa66')
+    ai_util = min(llm_gpu_share(), gpu_util)       # AI part of the load, drawn in the same bar
+    bar(draw, 248, 78, 222, 10, gpu_util - ai_util, '#33aa66')
+    if ai_util:
+        x0 = 248 + int(222 * (gpu_util - ai_util) / 100)
+        draw.rectangle([x0, 78, x0 + int(222 * ai_util / 100), 88], fill=YELLOW)
+        draw.rectangle([248, 78, 470, 88], outline='#333333')
 
     llm  = llm_name()
     temp_txt = f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A'
