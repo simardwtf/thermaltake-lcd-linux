@@ -198,11 +198,12 @@ def gpu_stats():
 
 
 _llm_cache = (-1e9, 'router offline')
+_llm_loaded = []   # ids of loaded models, refreshed with the name
 
 
 def llm_name():
     """Loaded model(s) on the llama.cpp router, cached for LLM_CACHE seconds."""
-    global _llm_cache
+    global _llm_cache, _llm_loaded
     stamp, value = _llm_cache
     if time.monotonic() - stamp < LLM_CACHE:
         return value
@@ -211,8 +212,10 @@ def llm_name():
             models = json.load(r)['data']
         loaded = [m['id'] for m in models if m['status']['value'] == 'loaded']
         value = ', '.join(loaded) or 'none loaded'
+        _llm_loaded = loaded
     except (OSError, ValueError, KeyError, TypeError):
         value = 'router offline'
+        _llm_loaded = []
     _llm_cache = (time.monotonic(), value)
     return value
 
@@ -235,6 +238,29 @@ def bar(draw, x, y, w, h, pct, color):
     if fw:
         draw.rectangle([x, y, x + fw, y + h], fill=color)
     draw.rectangle([x, y, x + w, y + h], outline='#333333')
+
+
+def llm_busy():
+    """True if the loaded model is processing, False if idle, None if unknown."""
+    if not _llm_loaded:
+        return None
+    try:
+        url = f'{LLM_URL.rsplit("/", 1)[0]}/slots?model={_llm_loaded[0]}'
+        with urllib.request.urlopen(url, timeout=LLM_TIMEOUT) as r:
+            return any(sl['is_processing'] for sl in json.load(r))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def activity_icon(draw, x, cy, busy):
+    """Working: green play triangle. Idle: grey pause bars. Unknown: nothing."""
+    if busy is None:
+        return
+    if busy:
+        draw.polygon([(x, cy - 13), (x, cy + 13), (x + 22, cy)], fill='#44ff88')
+    else:
+        draw.rectangle([x, cy - 13, x + 7, cy + 13], fill='#666666')
+        draw.rectangle([x + 14, cy - 13, x + 21, cy + 13], fill='#666666')
 
 
 def fit(draw, text, font, width):
@@ -293,6 +319,8 @@ def make_frame():
     bar(draw, 248, 78, 222, 10, gpu_util, '#33aa66')
 
     llm  = llm_name()
+    temp_txt = f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A'
+    activity_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 14, 38, llm_busy())
     font = fs
     for size in range(18, 12, -1):          # largest size that fits the panel
         f = ImageFont.truetype(FONT_R, size)
