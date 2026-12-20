@@ -362,17 +362,20 @@ def make_frame():
     draw.line([(238, 6), (238, 122)], fill='#2a2a2a', width=1)
 
     # ── Left panel: CPU ───────────────────────────────────────────────────────
+    off = llm_offload()
+    offloaded = bool(off and off[1])
+    cpu_col = temp_color(cpu_t)
+    if offloaded and cpu_col != '#ff3333':      # yellow while the model runs from RAM; red (hot) still wins
+        cpu_col = YELLOW
     draw.text((8, 4),  'CPU TEMP', font=fs, fill='#555555')
     draw.text((8, 20), f'{cpu_t:.1f}°C' if cpu_t else 'N/A',
-              font=fl, fill=temp_color(cpu_t))
+              font=fl, fill=cpu_col)
 
     draw.text((8, 58), f'LOAD  {cpu_pct:.0f}%', font=fm, fill='#aaaaaa')
     bar(draw, 8, 78, 222, 10, cpu_pct, '#3377ff')
 
     ram_gb  = ram.used  / 1024**3
     ram_tot = ram.total / 1024**3
-    off = llm_offload()
-    offloaded = bool(off and off[1])
     ai_gb = off[0] if offloaded else 0.0
     ram_txt = f'RAM   {ram_gb:.1f}/{ram_tot:.0f} GB'
     draw.text((8, 94), ram_txt, font=fm, fill='#aaaaaa')
