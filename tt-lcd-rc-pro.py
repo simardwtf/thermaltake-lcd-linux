@@ -37,6 +37,7 @@ INTERVAL = 2          # seconds between frame updates
 LLM_URL     = 'http://127.0.0.1:8080/models'   # llama.cpp router
 LLM_TIMEOUT = 0.3     # seconds; never stall the display on a slow router
 LLM_CACHE   = 5       # seconds between router queries
+LLM_WIDTH   = 230     # px available for the model name (right panel)
 
 FONT_L = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 FONT_R = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
@@ -291,10 +292,15 @@ def make_frame():
               font=fm, fill='#aaaaaa')
     bar(draw, 248, 78, 222, 10, gpu_util, '#33aa66')
 
-    llm = llm_name()
-    draw.text((248, 94),  'LLM', font=fs, fill='#555555')
-    draw.text((248, 108), fit(draw, llm, fs, 222), font=fs,
-              fill='#666666' if llm in ('none loaded', 'router offline') else '#aaaaaa')
+    llm  = llm_name()
+    font = fs
+    for size in range(18, 12, -1):          # largest size that fits the panel
+        f = ImageFont.truetype(FONT_R, size)
+        if draw.textlength(llm, font=f) <= LLM_WIDTH:
+            font = f
+            break
+    draw.text((248, 109), fit(draw, llm, font, LLM_WIDTH), font=font, anchor='lm',
+              fill='#666666' if llm in ('none loaded', 'router offline') else '#cccccc')
 
     status = (f'  CPU {cpu_t or 0:.1f}°  GPU {gpu_temp or 0:.1f}° {gpu_util:.0f}%'
               f'  load {cpu_pct:.0f}%   ')
