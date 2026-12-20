@@ -33,7 +33,9 @@ The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU w
 | AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
 | Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
 
-Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked on `qwen3.5-4b` (4.2 GiB, fully on GPU: not flagged) and `qwen3.6-35b-a3b` (20.8 GiB, 19 GiB in RAM: flagged). The screenshot above shows the fully-on-GPU case while the model answers.
+Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked on `qwen3.5-4b` (4.2 GiB, fully on GPU: not flagged) and `qwen3.6-35b-a3b` (20.8 GiB, 19 GiB in RAM: flagged). The screenshot above shows the fully-on-GPU case while the model answers; the one below is the offloaded `qwen3.6-35b-a3b` while it answers (yellow `AI` share on the RAM bar, yellow name and robot, yellow AI part of the load bar).
+
+![offloaded model working](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-offload.png)
 
 Fork-only settings, at the top of `tt-lcd-rc-pro.py`:
 
