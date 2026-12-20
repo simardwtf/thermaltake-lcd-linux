@@ -27,7 +27,7 @@ The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU w
 |---|---|---|
 | GPU temperature | AMD `amdgpu` sensor via psutil | NVIDIA, read with `nvidia-smi` |
 | GPU load | not shown | load %, VRAM used and a load bar |
-| NVMe temperature | one drive, right panel | both drives (`SSD0`, `SSD1`), stacked next to the CPU temperature, read from `/sys/class/hwmon` (green, orange from 55 °C, red from 70 °C) |
+| NVMe temperature | one drive, right panel | both drives (`NVM0`, `NVM1`), stacked next to the CPU temperature, read from `/sys/class/hwmon` (green, orange from 55 °C, red from 70 °C) |
 | Clock, date | shown | removed |
 | Loaded LLM | not shown | name of the model loaded on the llama.cpp router, sized to fit the panel (13-18 px), cut with `…` if too long |
 | LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |

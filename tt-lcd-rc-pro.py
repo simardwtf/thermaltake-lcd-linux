@@ -394,7 +394,7 @@ def make_frame():
     nx = 8 + int(draw.textlength(f'{cpu_t:.1f}°C' if cpu_t else 'N/A', font=fl)) + 14
     fd = ImageFont.truetype(FONT_R, 15)                          # largest size that fits beside a 100 °C CPU
     for i, (_, nt) in enumerate(nvme_temps()[:2]):               # both NVMe drives, stacked beside the CPU temp
-        draw.text((nx, 19 + 19 * i), f'SSD{i} {nt:.0f}°C', font=fd, fill=temp_color(nt, warn=55, crit=70))
+        draw.text((nx, 19 + 19 * i), f'NVM{i} {nt:.0f}°C', font=fd, fill=temp_color(nt, warn=55, crit=70))
     draw.text((8, 20), f'{cpu_t:.1f}°C' if cpu_t else 'N/A',
               font=fl, fill=cpu_col)
 
