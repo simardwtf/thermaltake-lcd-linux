@@ -218,15 +218,6 @@ Run `python3 -c "import psutil; import pprint; pprint.pprint(psutil.sensors_temp
 
 ---
 
-## Contributing
-
-Pull requests are welcome on this fork. Changes to the protocol or to the AIO and Tower 500 scripts also belong [upstream](https://github.com/pcmx1/thermaltake-lcd-linux). Especially welcome:
-- Intel CPU sensor support (the RC Pro script already handles NVIDIA GPUs)
-- Other Thermaltake LCD models (different VID:PID or display resolution)
-- Improved layouts or configurable themes
-
----
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
