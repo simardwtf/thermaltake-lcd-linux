@@ -22,23 +22,23 @@ Displays live CPU/GPU temperatures, loads and RAM usage on:
 |---|---|
 | ![upstream](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-upstream.png) | ![fork](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-preview.png) |
 
-The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU with llama.cpp's router mode:
+The right panel is rebuilt for machines that run local LLMs on an NVIDIA GPU with llama.cpp's router mode:
 
 | Area | Upstream | This fork |
 |---|---|---|
 | GPU temperature | AMD `amdgpu` sensor via psutil | NVIDIA, read with `nvidia-smi` |
 | GPU load | not shown | load %, VRAM used and a load bar |
-| NVMe temperature | one drive, right panel | both drives (`NVM0`, `NVM1`), stacked next to the CPU temperature, read from `/sys/class/hwmon` (green, orange from 55 °C, red from 70 °C) |
+| NVMe temperature | one drive, right panel | up to two drives (`NVM0`, `NVM1`), stacked next to the CPU temperature, read from `/sys/class/hwmon` (green, orange from 55 °C, red from 70 °C) |
 | Clock, date | shown | removed |
 | Loaded LLM | not shown | name of the model loaded on the llama.cpp router, sized to fit the panel (13-18 px), cut with `…` if too long |
 | LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |
 | AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
 | Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
-| RAM total | used RAM | used RAM, with the offloaded model's memory-mapped weights added (they live in page cache, which "used" leaves out), so `RAM x/63 GB` equals the purple (everything else) plus yellow (`AI`, the model) parts of the bar; purple keeps a minimum width (`PURPLE_MIN_PX`) when the model dominates |
+| RAM total | used RAM | used RAM, with the offloaded model's memory-mapped weights added (they live in page cache, which "used" leaves out), so `RAM x/y GB` equals the purple (everything else) plus yellow (`AI`, the model) parts of the bar; purple keeps a minimum width (`PURPLE_MIN_PX`) when the model dominates |
 | CPU temperature while offloaded | green / orange / red by heat | yellow while the model is offloaded; red still wins when the CPU is hot (85 °C and above) |
 | AI share of CPU load | not shown | while the model is offloaded, its server process's share of the CPU load is yellow inside the CPU load bar, the rest blue. A model fully on the GPU shows no yellow: its worker threads spin while waiting for the GPU, which is not real CPU work |
 
-Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked on `qwen3.5-4b` (4.2 GiB, fully on GPU: not flagged) and `qwen3.6-35b-a3b` (20.8 GiB, 19 GiB in RAM: flagged). The screenshot above shows the fully-on-GPU case while the model answers; the one below is the offloaded `qwen3.6-35b-a3b` while it answers (yellow `AI` footprint after the purple used-RAM part of the RAM bar, because the mapped weights sit in page cache, yellow name and robot, yellow AI part of the load bar).
+Offload detection compares the model's GGUF size (all split files) with the GPU memory its server process holds, minus a fixed buffer overhead. Checked with a model that fits on the GPU (not flagged) and one with most of its weights in RAM (flagged). The screenshot above shows the fully-on-GPU case while the model answers; the one below is an offloaded model while it answers (yellow `AI` footprint after the purple used-RAM part of the RAM bar, because the mapped weights sit in page cache, yellow name and robot, yellow AI part of the load bar).
 
 ![offloaded model working](https://github.com/simardwtf/thermaltake-lcd-linux/raw/main/doc/rc-pro-offload.png)
 
@@ -98,7 +98,7 @@ Bytes 8+:  1016 bytes  JPEG data (zero-padded on last chunk)
 
 ## Requirements
 
-- Linux (upstream tested on Ubuntu 24.04, kernel 6.x; this fork's RC Pro script runs on Pop!_OS 26.04 (kernel 7.x) with an NVIDIA GPU)
+- Linux (upstream tested on Ubuntu 24.04, kernel 6.x; this fork's RC Pro script needs the NVIDIA driver)
 - Python 3.8+
 - `Pillow` and `psutil` Python packages (`requirements.txt`)
 - RC Pro script, this fork: `nvidia-smi` (NVIDIA driver); optional llama.cpp router for the AI features
