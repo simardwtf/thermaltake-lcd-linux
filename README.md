@@ -31,7 +31,7 @@ The right panel is rebuilt for a machine that runs local LLMs on an NVIDIA GPU w
 | NVMe temperature | one drive, right panel | both drives (`NVM0`, `NVM1`), stacked next to the CPU temperature, read from `/sys/class/hwmon` (green, orange from 55 °C, red from 70 °C) |
 | Clock, date | shown | removed |
 | Loaded LLM | not shown | name of the model loaded on the llama.cpp router, sized to fit the panel (13-18 px), cut with `…` if too long |
-| LLM activity | not shown | robot icon next to the GPU temperature: green while the model is working, grey when idle (hidden if no model is loaded or the router is down) |
+| LLM activity | not shown | robot icon next to the GPU temperature: green while the model is using the GPU, grey when idle (hidden if no model is loaded or the router is down) |
 | AI share of GPU load | not shown | the model's part of the load is yellow inside the load bar, the rest green (per process, from `nvidia-smi pmon`) |
 | Offloaded model | not shown | if the model's weights do not fit in VRAM (llama.cpp `--fit` spills layers or experts to RAM): the model process's RAM is a yellow segment on the RAM bar with a yellow `AI x.x` note, and the model name and the working robot turn yellow |
 | RAM total | used RAM | used RAM, with the offloaded model's memory-mapped weights added (they live in page cache, which "used" leaves out), so `RAM x/63 GB` equals the purple (everything else) plus yellow (`AI`, the model) parts of the bar; purple keeps a minimum width (`PURPLE_MIN_PX`) when the model dominates |
@@ -46,7 +46,7 @@ Fork-only settings, at the top of `tt-lcd-rc-pro.py`:
 
 | Variable | Default | Description |
 |---|---|---|
-| `LLM_URL` | `http://127.0.0.1:8080/models` | llama.cpp router model list; per-model activity is read from `/slots?model=<name>` on the same host |
+| `LLM_URL` | `http://127.0.0.1:8080/models` | llama.cpp router model list; activity comes from `nvidia-smi pmon` (polling `/slots` would stop the model from ever unloading when idle) |
 | `LLM_TIMEOUT` | `0.3` | Seconds before a router query is abandoned, so a slow router never stalls the display |
 | `LLM_CACHE` | `5` | Seconds between model-list and offload queries |
 | `LLM_WIDTH` | `230` | Pixels available for the model name |
