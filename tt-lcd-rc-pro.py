@@ -292,16 +292,13 @@ def llm_cpu_share():
         return 0.0
 
 
-def llm_busy():
-    """True if the loaded model is processing, False if idle, None if unknown."""
+def llm_busy(share):
+    """True if the loaded model is using the GPU, False if idle, None if no model is loaded.
+    Reads GPU activity, not the server's /slots: that request restarts llama-server's idle
+    timer, so the model would never unload."""
     if not _llm_loaded:
         return None
-    try:
-        url = f'{LLM_URL.rsplit("/", 1)[0]}/slots?model={_llm_loaded[0]}'
-        with urllib.request.urlopen(url, timeout=LLM_TIMEOUT) as r:
-            return any(sl['is_processing'] for sl in json.load(r))
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    return share > 0
 
 
 GREEN, GREY, YELLOW = '#44ff88', '#666666', '#ffcc00'
@@ -448,16 +445,17 @@ def make_frame():
               font=fm, fill='#aaaaaa')
     draw.text((362, 58), f'VRAM {gpu["mem_used"] / 1024:.1f}G' if gpu else 'VRAM N/A',
               font=fm, fill='#aaaaaa')
-    ai_util = min(llm_gpu_share(), gpu_util)       # AI part of the load, drawn in the same bar
+    llm  = llm_name()
+    share    = llm_gpu_share()
+    ai_util  = min(share, gpu_util)              # AI part of the load, drawn in the same bar
     bar(draw, 248, 78, 222, 10, gpu_util - ai_util, '#33aa66')
     if ai_util:
         x0 = 248 + int(222 * (gpu_util - ai_util) / 100)
         draw.rectangle([x0, 78, x0 + int(222 * ai_util / 100), 88], fill=YELLOW)
         draw.rectangle([248, 78, 470, 88], outline='#333333')
 
-    llm  = llm_name()
     temp_txt = f'{gpu_temp:.1f}°C' if gpu_temp else 'N/A'
-    robot_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 18, 38, llm_busy(), offloaded)
+    robot_icon(draw, 248 + int(draw.textlength(temp_txt, font=fl)) + 18, 38, llm_busy(share), offloaded)
     font = fs
     for size in range(18, 12, -1):          # largest size that fits the panel
         f = ImageFont.truetype(FONT_R, size)
